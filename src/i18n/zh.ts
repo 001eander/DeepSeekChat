@@ -169,4 +169,7 @@ export const zh = {
   latestReminderLanguage: '中文',
   settingsLocaleZhCN: '简体中文',
   settingsLocaleEnUS: 'English',
+  contextUsageLabel: '上下文窗口占用',
+  contextUsageValue: '已使用 {percent}%',
+  contextUsageWarning: '已使用 {percent}%，已超过 80%',
 } as const

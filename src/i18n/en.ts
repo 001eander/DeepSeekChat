@@ -178,4 +178,7 @@ export const en = {
   latestReminderLanguage: 'English',
   settingsLocaleZhCN: 'Simplified Chinese',
   settingsLocaleEnUS: 'English',
+  contextUsageLabel: 'Context window usage',
+  contextUsageValue: '{percent}% used',
+  contextUsageWarning: '{percent}% used, over 80%',
 } satisfies Record<keyof typeof zh, string>

@@ -90,13 +90,90 @@ const anthropicHeaders = (apiKey: string, beta: boolean): Record<string, string>
   ...(beta ? { 'anthropic-beta': FILES_BETA } : {}),
 })
 
-/** 用 GET /models 校验 API Key（不产生费用） */
-export const verifyApiKey = async (apiKey: string, signal?: AbortSignal): Promise<void> => {
-  await request(`${API_ORIGIN}/models`, {
+type ModelInfo = { id: string; contextWindow: number | null }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** GET /models 的响应，只保留校验 Key 与上下文窗口用得到的字段。 */
+const readModelInfo = (body: unknown): ModelInfo[] => {
+  if (!isRecord(body) || !Array.isArray(body.data)) {
+    return []
+  }
+  return body.data.flatMap((item): ModelInfo[] => {
+    if (!isRecord(item) || typeof item.id !== 'string') {
+      return []
+    }
+    const contextWindow = item.context_window
+    return [
+      {
+        id: item.id,
+        contextWindow:
+          typeof contextWindow === 'number' &&
+          Number.isSafeInteger(contextWindow) &&
+          contextWindow > 0
+            ? contextWindow
+            : null,
+      },
+    ]
+  })
+}
+
+/** 响应体解析失败不影响 2xx 校验结果，只表示拿不到模型元数据。 */
+const requestModels = async (apiKey: string): Promise<ModelInfo[]> => {
+  const response = await request(`${API_ORIGIN}/models`, {
     method: 'GET',
     headers: { Authorization: `Bearer ${apiKey}` },
-    signal,
   })
+  try {
+    return readModelInfo(await response.json())
+  } catch {
+    return []
+  }
+}
+
+let modelCache: { apiKey: string; models: ModelInfo[] } | null = null
+let modelLoad: { apiKey: string; promise: Promise<ModelInfo[]> } | null = null
+
+/** 同一 API Key 只请求一次；请求失败后清掉进行中的记录，允许下次重试。 */
+const loadModels = (apiKey: string): Promise<ModelInfo[]> => {
+  if (modelCache?.apiKey === apiKey) {
+    return Promise.resolve(modelCache.models)
+  }
+  if (modelLoad?.apiKey === apiKey) {
+    return modelLoad.promise
+  }
+  const promise = requestModels(apiKey).then((models) => {
+    modelCache = { apiKey, models }
+    return models
+  })
+  modelLoad = { apiKey, promise }
+  const clear = () => {
+    if (modelLoad?.promise === promise) {
+      modelLoad = null
+    }
+  }
+  void promise.then(clear, clear)
+  return promise
+}
+
+/** 用 GET /models 校验 API Key（不产生费用） */
+export const verifyApiKey = async (apiKey: string): Promise<void> => {
+  const models = await requestModels(apiKey)
+  modelCache = { apiKey, models }
+}
+
+/** 当前 Key 能看到某个模型的上下文窗口；拿不到时返回 null，不影响聊天。 */
+export const getModelContextWindow = async (
+  apiKey: string,
+  model: string
+): Promise<number | null> => {
+  try {
+    const models = await loadModels(apiKey)
+    return models.find((item) => item.id === model)?.contextWindow ?? null
+  } catch {
+    return null
+  }
 }
 
 /**
